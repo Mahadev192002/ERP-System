@@ -1,0 +1,146 @@
+# ============================================================
+# docker-compose.yml - Full Stack Development Setup
+# ============================================================
+# This file defines ALL services needed to run the ERP system:
+# - PostgreSQL (database)
+# - Redis (cache + background tasks)
+# - Backend (FastAPI)
+# - Frontend (React via Nginx)
+#
+# HOW TO RUN:
+#   docker-compose up --build
+#
+# HOW TO STOP:
+#   docker-compose down
+#
+# HOW TO RESET (delete all data):
+#   docker-compose down -v
+
+version: '3.9'
+
+services:
+
+  # ============================================================
+  # PostgreSQL Database
+  # ============================================================
+  db:
+    image: postgres:15-alpine          # Use official slim PostgreSQL image
+    container_name: erp_postgres
+    environment:
+      POSTGRES_USER: erp_user          # Database username
+      POSTGRES_PASSWORD: erp_password  # Database password (change in production!)
+      POSTGRES_DB: erp_db              # Database name
+    volumes:
+      - postgres_data:/var/lib/postgresql/data  # Persist data between restarts
+    ports:
+      - "5432:5432"                    # Expose port so you can connect with DBeaver/pgAdmin
+    networks:
+      - erp_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erp_user -d erp_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================
+  # Redis Cache
+  # ============================================================
+  redis:
+    image: redis:7-alpine
+    container_name: erp_redis
+    command: redis-server --appendonly yes  # Enable persistence
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - erp_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================
+  # FastAPI Backend
+  # ============================================================
+  backend:
+    build:
+      context: .                       # Use Dockerfile in current directory
+      dockerfile: Dockerfile
+    container_name: erp_backend
+    environment:
+      # Override .env values for Docker environment
+      DATABASE_URL: postgresql+asyncpg://erp_user:erp_password@db:5432/erp_db
+      DATABASE_URL_SYNC: postgresql://erp_user:erp_password@db:5432/erp_db
+      REDIS_URL: redis://redis:6379/0
+      APP_ENV: development
+      DEBUG: "true"
+      SECRET_KEY: "docker-secret-key-change-in-production-min-32-chars"
+      JWT_SECRET_KEY: "docker-jwt-key-change-in-production-min-32-chars"
+      FIRST_ADMIN_EMAIL: "admin@company.com"
+      FIRST_ADMIN_PASSWORD: "Admin@123!"
+      FIRST_ADMIN_NAME: "System Administrator"
+    ports:
+      - "8000:8000"                    # API available at http://localhost:8000
+    depends_on:
+      db:
+        condition: service_healthy     # Wait for DB to be ready before starting
+      redis:
+        condition: service_healthy
+    volumes:
+      - .:/app                         # Mount source code for live reload in dev
+      - ./logs:/app/logs
+    networks:
+      - erp_network
+    restart: unless-stopped
+    # In development, use reload. In production, remove --reload
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # ============================================================
+  # React Frontend
+  # ============================================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: erp_frontend
+    ports:
+      - "3000:80"                      # Frontend at http://localhost:3000
+    depends_on:
+      - backend
+    networks:
+      - erp_network
+    restart: unless-stopped
+
+  # ============================================================
+  # pgAdmin - Database GUI (optional, comment out to save resources)
+  # ============================================================
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: erp_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "5050:80"                      # pgAdmin at http://localhost:5050
+    depends_on:
+      - db
+    networks:
+      - erp_network
+    profiles:
+      - tools                          # Only starts with: docker-compose --profile tools up
+
+# ============================================================
+# Named Volumes (persistent storage)
+# ============================================================
+volumes:
+  postgres_data:                       # PostgreSQL data survives container restarts
+  redis_data:                          # Redis data survives container restarts
+
+# ============================================================
+# Networks
+# ============================================================
+networks:
+  erp_network:
+    driver: bridge                     # All containers can talk to each other
