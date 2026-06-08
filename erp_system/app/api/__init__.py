@@ -1,3 +1,5 @@
+'''Writen by mahadeva Date on 2024-06-01'''
+
 from fastpi import FastAPI 
 
 app = FastAPI()
@@ -8,3 +10,8 @@ from . import auth, users, products, orders  # noqa - This imports all route mod
 @app.get("/")
 async def root():
     return {"message": "Welcome to the ERP System API!"}
+
+# app/api/employee.py
+
+class EmployeeAPIView(APIView):
+    pass
